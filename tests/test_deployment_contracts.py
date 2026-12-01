@@ -560,7 +560,7 @@ process.stdout.write(JSON.stringify({outputs, store}));
         self.assertIn("pull_request:", workflow)
         self.assertEqual(
             workflow.split("\non:\n", 1)[1].split("\npermissions:", 1)[0].strip(),
-            "pull_request:\n  push:\n    branches:\n      - main",
+            "pull_request:\n  push:\n    branches:\n      - main\n      - plan20-c01-lab",
         )
         self.assertIn(
             "group: ci-${{ github.event.pull_request.number || github.run_id }}",

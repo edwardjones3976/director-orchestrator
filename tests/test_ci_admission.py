@@ -11,7 +11,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ROUTING = (
     "vars.DIRECTOR_CI_RUNNER == 'self-hosted' && "
     "(github.event_name != 'pull_request' || "
-    "github.event.pull_request.head.repo.full_name == github.repository)"
+    "github.event.pull_request.head.repo.full_name == github.repository) && "
+    "(github.head_ref || github.ref_name) != 'plan20-c01-lab' && "
+    "github.base_ref != 'plan20-c01-lab'"
 )
 
 
@@ -27,7 +29,7 @@ class CiAdmissionTests(unittest.TestCase):
                 yield job_id, job, os_name
 
     def group(self, job_id, job, os_name, runner='self-hosted', event='push',
-              same_repo=True, run_id=1, attempt=1):
+              same_repo=True, run_id=1, attempt=1, branch='main', base_branch=''):
         # Interpret only the prescribed expression, failing closed on any drift.
         expression = job['concurrency']['group']
         prefix = '${{ ' + ROUTING + " && 'director-blackbox-ci' || format('"
@@ -36,21 +38,24 @@ class CiAdmissionTests(unittest.TestCase):
         self.assertTrue(expression.endswith(suffix), expression)
         template = expression[len(prefix):-len(suffix)]
         self.assertEqual(template, 'director-hosted-ci-{0}-{1}-' + job_id + '-{2}')
-        if runner == 'self-hosted' and (event != 'pull_request' or same_repo):
+        if runner == 'self-hosted' and (event != 'pull_request' or same_repo) and 'plan20-c01-lab' not in (branch, base_branch):
             return 'director-blackbox-ci'
         return template.format(run_id, attempt, os_name)
 
     def test_all_expanded_jobs_share_one_queue_only_when_self_hosted(self):
-        for runner, event, same_repo in product(['self-hosted', ''], ['push', 'pull_request'], [True, False]):
+        for runner, event, same_repo, branch, base_branch in product(
+            ['self-hosted', ''], ['push', 'pull_request'], [True, False],
+            ['main', 'plan20-c01-lab'], ['', 'plan20-c01-lab']
+        ):
             groups = []
             for job_id, job, os_name in self.expanded_jobs():
-                with self.subTest(job=job_id, os=os_name, runner=runner, event=event, same_repo=same_repo):
+                with self.subTest(job=job_id, os=os_name, runner=runner, event=event, same_repo=same_repo, branch=branch, base_branch=base_branch):
                     self.assertTrue(job['runs-on'].startswith('${{ ' + ROUTING + ' && fromJSON('))
                     self.assertIs(job['concurrency']['cancel-in-progress'], False)
                     self.assertEqual(job['concurrency']['queue'], 'max')
                     self.assertEqual(job['env']['DIRECTOR_TEST_LANE_MAX_CONCURRENCY'], '4')
-                    groups.append(self.group(job_id, job, os_name, runner, event, same_repo))
-            if runner == 'self-hosted' and (event != 'pull_request' or same_repo):
+                    groups.append(self.group(job_id, job, os_name, runner, event, same_repo, branch=branch, base_branch=base_branch))
+            if runner == 'self-hosted' and (event != 'pull_request' or same_repo) and 'plan20-c01-lab' not in (branch, base_branch):
                 self.assertEqual(set(groups), {'director-blackbox-ci'})
             else:
                 self.assertEqual(len(set(groups)), 8)

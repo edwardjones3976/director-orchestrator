@@ -14,7 +14,8 @@
 name: CI
 
 # Runner routing (owner decision 2026-09-23). GitHub-hosted runners are the
-# default. When the repository variable DIRECTOR_CI_RUNNER is "self-hosted",
+# default. The plan20-c01-lab branch always uses GitHub-hosted runners for push
+# and pull-request runs. On other refs, when DIRECTOR_CI_RUNNER is "self-hosted",
 # every job runs on the owner's registered runners (labels: self-hosted + OS +
 # director) under the SAME job and check names, so the acceptance contracts
 # that pin this workflow path and these check names keep working.
@@ -38,6 +39,7 @@ on:
   push:
     branches:
       - main
+      - plan20-c01-lab
 
 permissions:
   contents: read
@@ -56,7 +58,7 @@ jobs:
     name: CI scope
     # Both OS runners share one host; reserve it before any job steps run.
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-scope-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-scope-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
     env:
@@ -64,7 +66,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
       suite: ${{ steps.plan.outputs.suite }}
@@ -85,12 +87,12 @@ jobs:
   changes:
     name: Documentation changes
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-changes-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-changes-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
     env:
       DIRECTOR_TEST_LANE_MAX_CONCURRENCY: "4"
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
     outputs:
       docs_only: ${{ steps.classify.outputs.docs_only }}
     steps:
@@ -116,10 +118,10 @@ jobs:
   contribution-attribution:
     name: Contribution attribution
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-contribution-attribution-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-contribution-attribution-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
     env:
       PYTHONPATH: src
       DIRECTOR_TEST_LANE_MAX_CONCURRENCY: "4"
@@ -147,12 +149,12 @@ jobs:
     # the pinned check name.
     name: Python 3.12 (${{ matrix.os }})
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-python-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-python-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
     needs: scope
     if: ${{ always() && !cancelled() }}
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(matrix.self_hosted) || matrix.os }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON(matrix.self_hosted) || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
@@ -434,14 +436,14 @@ jobs:
   containers:
     name: Compose and container build
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-containers-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-containers-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
     needs: [changes, scope]
     if: ${{ always() && !cancelled() }}
     # Self-hosted: Docker Compose is reliable on the Windows host, not through
     # the WSL docker.exe shim.
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Windows","director"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON('["self-hosted","Windows","director"]') || 'ubuntu-latest' }}
     env:
       DIRECTOR_ENV_FILE: .env.example
       DIRECTOR_TEST_LANE_MAX_CONCURRENCY: "4"
@@ -489,12 +491,12 @@ jobs:
   secret-hygiene:
     name: Secret hygiene
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-secret-hygiene-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-secret-hygiene-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
     env:
       DIRECTOR_TEST_LANE_MAX_CONCURRENCY: "4"
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -538,12 +540,12 @@ jobs:
   recovery-probe:
     name: Cross-process recovery probe
     concurrency:
-      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-recovery-probe-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
+      group: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && 'director-blackbox-ci' || format('director-hosted-ci-{0}-{1}-recovery-probe-{2}', github.run_id, github.run_attempt, matrix.os || 'none') }}
       cancel-in-progress: false
       queue: max
     needs: [changes, scope]
     if: ${{ always() && !cancelled() }}
-    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
+    runs-on: ${{ vars.DIRECTOR_CI_RUNNER == 'self-hosted' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (github.head_ref || github.ref_name) != 'plan20-c01-lab' && github.base_ref != 'plan20-c01-lab' && fromJSON('["self-hosted","Linux","director"]') || 'ubuntu-latest' }}
     env:
       PYTHONPATH: src
       DIRECTOR_TEST_LANE_MAX_CONCURRENCY: "4"
