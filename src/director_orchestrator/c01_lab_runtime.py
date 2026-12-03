@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import tempfile
 import threading
+import time
 from time import monotonic
 
 from .c01_sandbox_runner import C01_TEST_ARGV, LIMITS, MAX_OUTPUT_BYTES, RunnerHeld, TestReceipt, sandbox_argv
@@ -128,7 +129,14 @@ _SCHEMA = (
     " WHEN NOT (OLD.state = 'reserved' AND NEW.state = 'spent' AND NEW.admission_sha256 = OLD.admission_sha256"
     " AND NEW.singleton = OLD.singleton)"
     " BEGIN SELECT RAISE(ABORT, 'lab slot only moves reserved to spent'); END",
+    "CREATE TABLE IF NOT EXISTS lab_rollback (generation TEXT PRIMARY KEY CHECK (length(generation) = 64),"
+    " rolled_back_at REAL NOT NULL)",
+    "CREATE TRIGGER IF NOT EXISTS lab_rollback_kept BEFORE DELETE ON lab_rollback"
+    " BEGIN SELECT RAISE(ABORT, 'a rollback is permanent'); END",
+    "CREATE TRIGGER IF NOT EXISTS lab_rollback_fixed BEFORE UPDATE ON lab_rollback"
+    " BEGIN SELECT RAISE(ABORT, 'a rollback is permanent'); END",
 )
+_GENERATION = re.compile(r"[0-9a-f]{64}")
 
 
 class LabSlotJournal:
@@ -161,6 +169,19 @@ class LabSlotJournal:
                                  " AND state = 'reserved'", (admission_sha256,)).rowcount
         if changed != 1 and self.state() != (admission_sha256, "spent"):
             raise RunnerHeld("lab slot is not this admission's reservation")
+
+    def rollback(self, generation: str) -> None:
+        """Stop new admissions for this exact generation. Idempotent; it deletes no evidence and
+        does not pretend to undo an attempt already in flight (that slot stays reserved or spent)."""
+        if type(generation) is not str or not _GENERATION.fullmatch(generation):
+            raise RunnerHeld("rollback needs an exact 64-hex generation digest")
+        with closing(self._connect()) as db:
+            db.execute("INSERT OR IGNORE INTO lab_rollback (generation, rolled_back_at) VALUES (?, ?)",
+                       (generation, time.time()))
+
+    def rolled_back(self, generation: str) -> bool:
+        with closing(self._connect()) as db:
+            return db.execute("SELECT 1 FROM lab_rollback WHERE generation = ?", (generation,)).fetchone() is not None
 
     def state(self):
         with closing(self._connect()) as db:

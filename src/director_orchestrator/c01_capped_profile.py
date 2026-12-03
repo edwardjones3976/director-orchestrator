@@ -31,7 +31,7 @@ class CappedAdmission:
     model: str
     max_total_tokens: int
     max_attempt_microusd: int
-    settled_upper_microusd: int
+    settled_upper_microusd: int | None  # None: the owner tracks cumulative spend
     reservation_microusd: int
     not_after: datetime
     prior_attempts: int
@@ -74,7 +74,10 @@ def admit_capped_attempt(*, enrollment, admission, transport, context, now: date
             "attempt budget is outside the admitted cap")
     _refuse(worst_case_microusd(enrollment, tokens) <= min(admission.max_attempt_microusd, budget),
             "worst-case token cost exceeds the attempt cap or the carried budget")
-    _refuse(0 <= admission.settled_upper_microusd
-            and admission.max_attempt_microusd <= admission.reservation_microusd
-            and admission.settled_upper_microusd + admission.reservation_microusd < TOTAL_CAP_MICROUSD,
+    _refuse(admission.max_attempt_microusd <= admission.reservation_microusd,
+            "the verified reservation does not cover the signed attempt cap")
+    # Owner-tracked funding carries no numeric total; an older numeric admission keeps its ceiling.
+    _refuse(admission.settled_upper_microusd is None
+            or (type(admission.settled_upper_microusd) is int and 0 <= admission.settled_upper_microusd
+                and admission.settled_upper_microusd + admission.reservation_microusd < TOTAL_CAP_MICROUSD),
             "cumulative spend would not stay under the owner's total")
