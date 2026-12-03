@@ -51,11 +51,12 @@ The production CLI requires all six baseline checks: Contribution attribution,
 Python 3.12 (ubuntu-latest), Python 3.12 (windows-latest), Compose and container
 build, Secret hygiene, and Cross-process recovery probe. Policy may add checks
 but cannot omit that baseline.</p>
-<p>CI now triggers on pull requests and pushes to <code>main</code> only. Feature-branch
-heads therefore have no branch-push run for this push-only issuer to accept.
-Their PR runs remain ineligible under this gate; using them for pre-merge
-receipts requires a separately authorized issuer change and refreshed workflow
-pins. The trigger change does not relax this gate or provision the issuer.</p>
+<p>CI runs on pull requests and on pushes to <code>main</code> and the dedicated
+<code>plan20-c01-lab</code> branch. Lab branch pushes and pull requests to or from
+that branch use GitHub-hosted runners. The issuer still requires the successful
+same-repository push run and the exact candidate pull request. Protected issuer
+adoption must pin the reviewed check-workflow source that includes the lab
+trigger before any lab push run can qualify.</p>
 <p>Repository metadata independently supplied by the coordinating review on
 2026-09-06 identifies <code>edwardjones3976/director-orchestrator</code>, repository ID
 <code>1333573567</code>, owner ID <code>145315321</code>, and CI workflow ID <code>333971972</code> at
