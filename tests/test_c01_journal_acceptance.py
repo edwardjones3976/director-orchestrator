@@ -46,7 +46,7 @@ def _reason(exc):
     return " | ".join(reasons)
 
 
-def build(tmp_path, monkeypatch, *, reviewer="openai", authors=("claude",)):
+def build(tmp_path, monkeypatch, *, reviewer="openai", authors=("claude",), admission=ADMISSION):
     """Owner-adopted registry -> PREFLIGHT -> challenge -> signed package -> accept, in the real journal."""
     keys = {name: _key() for name in ("owner", "observer", "security", "independent_review", "ci")}
     checks = sorted(REQUIRED_ACTIVATION_CHECKS)
@@ -68,7 +68,7 @@ def build(tmp_path, monkeypatch, *, reviewer="openai", authors=("claude",)):
     }
     anchor = lambda name: {"principal": name, "deployment": name + "-d", "public_key": _b64(keys[name][1])}
     policy = {"version": REGISTRY_VERSION, "activation": asdict(IDENTITY), "repository": "owner/repo",
-              "pull_request_number": 7, "packet_digest": hashlib.sha256(ADMISSION).hexdigest(),
+              "pull_request_number": 7, "packet_digest": hashlib.sha256(admission).hexdigest(),
               "material_author_providers": list(authors), "authorities": authorities, "revoked_deployments": [],
               "ci_oidc_policy": oidc, "owner_authority": anchor("owner"), "observation_authority": anchor("observer")}
     adoption = {"version": ADOPTION_VERSION, "decision": "ADOPT_TWO_PARTY_V3", "policy_commit": COMMIT,
