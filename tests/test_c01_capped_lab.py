@@ -17,7 +17,8 @@ from director_orchestrator.c01_capped_lab import run_capped_c01_step
 from director_orchestrator.c01_capped_profile import CappedAttemptRefused
 from director_orchestrator.c01_lab_runtime import LabSlotJournal
 from director_orchestrator.c01_sandbox_runner import RunnerHeld
-from director_orchestrator.c01_scoped_proposal import C01_TEST_ARGV, ProposalRefused
+from director_orchestrator.c01_capped_lab import CASE_INPUT_SHA256
+from director_orchestrator.c01_scoped_proposal import C01_TEST_ARGV, ProposalRefused, candidate_digest
 from director_orchestrator.c01_v3_binding import LabBindingRefused
 from director_orchestrator.entitlement_contracts import document_digest
 from director_orchestrator.primary_activation_evidence import ActivationIdentity
@@ -44,7 +45,7 @@ class Run:
         monkeypatch.setattr(c01_capped_lab, "accepted_review", review)
 
     def step(self, *, live=True, caps=None, numeric=None, packet=PACKET, outcome=None, generation=GEN,
-             runner=True, tree=TREE):
+             runner=True, tree=TREE, bind=None):
         capped = capped_setup()
         capped.pop("admission")
         capped["enrollment"] = enrollment(work_packet_digest="sha256:" + hashlib.sha256(PACKET).hexdigest())
@@ -55,7 +56,9 @@ class Run:
         if numeric is not None:
             signed.pop("funding")
             signed["settled_upper_microusd"] = numeric
-        raw = admission(caps=signed)
+        raw = admission(caps=signed, **({"sandbox_image": IMAGE, "case_input_sha256": CASE_INPUT_SHA256,
+                                         "case_files_digest": candidate_digest(BASE),
+                                         "allowed_paths": sorted(BASE)} | (bind or {})))
         self.review["policy"], self.review["authorities"], _ = build_chain(raw)
 
         def send(body, *, context):
@@ -107,6 +110,9 @@ def test_replay_is_refused_without_a_second_send(run):
     ({"generation": "not-a-generation"}, LabBindingRefused),
     ({"runner": False}, RunnerHeld),
     ({"tree": "9" * 40}, LabBindingRefused),
+    ({"bind": {"sandbox_image": "sha256:" + "b" * 64}}, LabBindingRefused),
+    ({"bind": {"case_input_sha256": "0" * 64}}, LabBindingRefused),
+    ({"bind": {"case_files_digest": "sha256:" + "0" * 64}}, LabBindingRefused),
 ])
 def test_every_refusal_comes_before_the_claim_and_the_send(run, kwargs, error):
     with pytest.raises(error):

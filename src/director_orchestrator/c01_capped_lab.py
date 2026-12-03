@@ -16,7 +16,7 @@ from typing import Mapping, Protocol
 
 from .c01_capped_profile import CappedAdmission, admit_capped_attempt
 from .c01_sandbox_runner import RunnerHeld, run_c01_tests
-from .c01_scoped_proposal import decode_proposal, materialize
+from .c01_scoped_proposal import candidate_digest, decode_proposal, materialize
 from .c01_v3_binding import LabBindingRefused, admit_c01_lab
 from .primary_activation_evidence import ActivationIdentity
 from .provider_acceptance_v3 import TwoPartyAcceptanceJournal
@@ -26,6 +26,7 @@ REVIEWER = "openai"  # the native Codex reviewer family
 CAP_FIELDS = ("enrollment_digest", "model", "max_total_tokens", "max_attempt_microusd",
               "reservation_microusd", "not_after")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
+CASE_INPUT_SHA256 = "f655ad649ad866bf9c8b95ccacdf448c8a263fb1e76fb020b9a8a30ef7aacc49"  # frozen C01 case file
 
 
 class SlotClaimer(Protocol):
@@ -87,6 +88,11 @@ def run_capped_c01_step(*, journal, identity, generation: str, rollback, admissi
                         installed_commit=installed_commit, installed_tree=installed_tree)
     if not lab.scored_route_enabled:
         raise RunnerHeld(lab.hold_reason)
+    bound = json.loads(admission_bytes)
+    if (bound.get("sandbox_image") != image_id or bound.get("case_input_sha256") != CASE_INPUT_SHA256
+            or bound.get("case_files_digest") != candidate_digest(dict(initial_files))
+            or bound.get("allowed_paths") != sorted(allowed_paths)):
+        raise LabBindingRefused("the admission does not bind this sandbox image and the frozen C01 input")
     if (type(work_packet) is not bytes or not hmac.compare_digest(
             "sha256:" + hashlib.sha256(work_packet).hexdigest(), str(getattr(enrollment, "work_packet_digest", "")))):
         raise LabBindingRefused("the single request differs from the enrolled work packet")
