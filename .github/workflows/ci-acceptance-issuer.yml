@@ -1,138 +1,121 @@
-# [[OpenAI Codex | GPT-6 Astra | 2026-09-10 | 06:18 UTC | BEGIN]]
-# [[OpenAI Codex | GPT-6 | 2026-09-06 | 09:15 UTC | BEGIN]]
-# [[OpenAI Codex | GPT-6 | 2026-09-06 | 10:00 UTC | BEGIN]]
 name: Isolated CI acceptance issuer
+# Plan 20 lab branch plan20-ci-dispatch only; main keeps the reviewed production issuer at this path.
+# This version issues nothing. One manual hosted job checks the frozen candidate evidence through the
+# Actions API and requests exactly one run of the production issuer (workflow 351590022) on main.
+# Self-review prevention and owner approval stay with that issuer's protected environment.
 on:
   workflow_dispatch:
     inputs:
       context_json:
-        description: Complete issued v2 ReviewContext JSON (data only)
-        required: true
-        type: string
-      candidate_run_id:
-        required: true
-        type: string
-      candidate_run_attempt:
+        description: Synthetic v2 ReviewContext JSON for PR 553 (data only; no keys or private material)
         required: true
         type: string
 permissions: {}
 jobs:
-  prepare:
-    # Dependency preparation has neither OIDC minting nor signing authority.
-    if: vars.CI_ISSUER_ADOPTED == 'true'
+  request-signing:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/plan20-ci-dispatch'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
-      contents: read
-    outputs:
-      runtime_sha256: ${{ steps.bundle.outputs.runtime_sha256 }}
-      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+      actions: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Verify workflow-bound preparation source
+      - name: Verify pinned evidence and request one production issuer run
         env:
-          TRUSTED_SOURCE: ${{ github.workflow_sha }}
-        run: |
-          [[ "$TRUSTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$TRUSTED_SOURCE"
-      - name: Prepare fixed issuer runtime without OIDC permission
-        run: |
-          python3.12 -m venv "$RUNNER_TEMP/ci-issuer-runtime"
-          "$RUNNER_TEMP/ci-issuer-runtime/bin/python" -m pip install --no-deps --only-binary=:all: 'PyJWT==2.10.1' 'cryptography==45.0.6' 'cffi==1.17.1' 'pycparser==2.22'
-      - name: Bind runtime to this workflow source and run attempt
-        id: bundle
-        env:
-          TRUSTED_SOURCE: ${{ github.workflow_sha }}
-        run: |
-          tar -C "$RUNNER_TEMP" -czf issuer-runtime.tar.gz ci-issuer-runtime
-          python3.12 - <<'PY'
-          import hashlib, json, os
-          from pathlib import Path
-          digest = hashlib.sha256(Path('issuer-runtime.tar.gz').read_bytes()).hexdigest()
-          manifest = dict(source_sha=os.environ['TRUSTED_SOURCE'], run_id=os.environ['GITHUB_RUN_ID'],
-                          run_attempt=os.environ['GITHUB_RUN_ATTEMPT'], runtime_sha256=digest)
-          Path('issuer-runtime-manifest.json').write_text(json.dumps(manifest), encoding='utf-8')
-          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
-              output.write('runtime_sha256=' + digest + '\n')
-          PY
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        id: upload
-        with:
-          name: issuer-runtime-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            issuer-runtime.tar.gz
-            issuer-runtime-manifest.json
-          retention-days: 1
-  issue:
-    # Adoption requires separately reviewed immutable workflow/source pins and
-    # protected environment provisioning. No candidate checkout or dependencies.
-    if: vars.CI_ISSUER_ADOPTED == 'true'
-    needs: prepare
-    environment: ci-acceptance-issuer
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
-      - name: Check separately adopted issuer source
-        env:
-          TRUSTED_SOURCE: ${{ github.workflow_sha }}
-        run: |
-          [[ "$TRUSTED_SOURCE" =~ ^[0-9a-f]{40}$ ]]
-          test "$(git rev-parse HEAD)" = "$TRUSTED_SOURCE"
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          artifact-ids: ${{ needs.prepare.outputs.artifact_id }}
-          path: prepared-runtime
-          merge-multiple: true
-      - name: Verify same-run prepared runtime before extraction
-        env:
-          TRUSTED_SOURCE: ${{ github.workflow_sha }}
-          EXPECTED_RUNTIME_SHA256: ${{ needs.prepare.outputs.runtime_sha256 }}
-        run: |
-          python3.12 - <<'PY'
-          import hashlib, json, os, re, tarfile
-          from pathlib import Path
-          expected = os.environ['EXPECTED_RUNTIME_SHA256']
-          if re.fullmatch('[0-9a-f]{64}', expected) is None:
-              raise SystemExit('missing trusted preparation digest')
-          archive = Path('prepared-runtime/issuer-runtime.tar.gz')
-          observed = hashlib.sha256(archive.read_bytes()).hexdigest()
-          if observed != expected:
-              raise SystemExit('prepared runtime digest mismatch')
-          manifest = json.loads(Path('prepared-runtime/issuer-runtime-manifest.json').read_text())
-          if manifest != dict(source_sha=os.environ['TRUSTED_SOURCE'], run_id=os.environ['GITHUB_RUN_ID'],
-                              run_attempt=os.environ['GITHUB_RUN_ATTEMPT'], runtime_sha256=expected):
-              raise SystemExit('prepared runtime provenance mismatch')
-          # The archive is authenticated above against the trusted preparation
-          # job, not a candidate artifact. Its venv includes system-python links.
-          with tarfile.open(archive) as bundle:
-              bundle.extractall(os.environ['RUNNER_TEMP'], filter='fully_trusted')
-          PY
-      - name: Observe CI and issue ephemeral receipt
-        env:
-          PYTHONPATH: src
-          CI_ISSUER_POLICY_JSON: ${{ vars.CI_ISSUER_POLICY_JSON }}
-          # Owner-protected environment variable, never workflow-dispatch input.
-          CI_ACCEPTANCE_MODE: ${{ vars.CI_ACCEPTANCE_MODE || 'provider-v2' }}
-          CI_REVIEW_CONTEXT_JSON: ${{ inputs.context_json }}
-          CI_CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
-          CI_CANDIDATE_RUN_ATTEMPT: ${{ inputs.candidate_run_attempt }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: '"$RUNNER_TEMP/ci-issuer-runtime/bin/python" -m director_orchestrator.ci_acceptance_issuer --output ci-receipt.json'
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ci-acceptance-receipt
-          path: ci-receipt.json
-          retention-days: 1
-# [[OpenAI Codex | GPT-6 | 2026-09-06 | 10:00 UTC | END]]
-# [[OpenAI Codex | GPT-6 | 2026-09-06 | 09:15 UTC | END]]
-# [[OpenAI Codex | GPT-6 Astra | 2026-09-10 | 06:18 UTC | END]]
+          CONTEXT_JSON: ${{ inputs.context_json }}
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.error, urllib.request
+
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          API = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+          MAIN_SHA = "11697c0bbc1b5491bdf25afbd1df166a39f9a130"
+          ISSUER_WORKFLOW_ID = 351590022
+          ISSUER_PATH = ".github/workflows/ci-acceptance-issuer.yml"
+          PR, HEAD, TREE = 553, "96b350c9e68fd38bd8781b69deb7e8e1ed5badbd", "690b422eca47ffa67f186b9b010c131b854a3283"
+          RUN_ID, RUN_ATTEMPT = 47007930742, 1
+          CONTEXT = {"activation", "repository", "pull_request_number", "packet_digest", "challenge",
+                     "issued_at", "expires_at", "material_author_providers"}
+          ACTIVATION = {"candidate_commit", "candidate_tree", "profile_id", "compose_project", "database_identity",
+                        "database_instance_id", "postgres_schema", "checkpoint_namespace"}
+          HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+          def fail(reason):
+              # Never echoes the context or any response body.
+              raise SystemExit("refused: " + reason)
+
+
+          def call(method, path, body=None):
+              data = None if body is None else json.dumps(body).encode()
+              headers = {"Authorization": "Bearer " + os.environ["GITHUB_TOKEN"],
+                         "Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+              if data is not None:
+                  headers["Content-Type"] = "application/json"
+              request = urllib.request.Request(API + path, data=data, method=method, headers=headers)
+              try:  # exactly one attempt; no retries
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      raw = response.read(1_000_001)
+                      return response.status, (json.loads(raw) if raw.strip() else None)
+              except urllib.error.HTTPError as error:
+                  fail(f"{method} {path} returned HTTP {error.code}")
+              except (urllib.error.URLError, TimeoutError, ValueError):
+                  fail(f"{method} {path} did not complete")
+
+
+          def unique(pairs):
+              keys = [k for k, _ in pairs]
+              if len(keys) != len(set(keys)):
+                  fail("context repeats a key")
+              return dict(pairs)
+
+
+          raw = os.environ.get("CONTEXT_JSON", "")
+          if not 0 < len(raw.encode()) <= 8192:
+              fail("context is empty or oversized")
+          try:
+              context = json.loads(raw, object_pairs_hook=unique)
+          except ValueError:
+              fail("context is not JSON")
+          if (not isinstance(context, dict) or set(context) != CONTEXT
+                  or not isinstance(context["activation"], dict) or set(context["activation"]) != ACTIVATION):
+              fail("context is not the closed ReviewContext contract")
+          activation = context["activation"]
+          authors = context["material_author_providers"]
+          if (context["repository"] != REPO or type(context["pull_request_number"]) is not int
+                  or context["pull_request_number"] != PR
+                  or activation["candidate_commit"] != HEAD or activation["candidate_tree"] != TREE
+                  or any(not isinstance(v, str) or len(v) > 255 for v in activation.values())
+                  or not all(isinstance(context[k], str) and HEX64.fullmatch(context[k]) for k in ("packet_digest", "challenge"))
+                  or type(context["issued_at"]) is not int or type(context["expires_at"]) is not int
+                  or not 0 < context["expires_at"] - context["issued_at"] <= 3600
+                  or not isinstance(authors, list) or not authors
+                  or any(not isinstance(p, str) or not re.fullmatch(r"[a-z0-9-]{1,32}", p) for p in authors)):
+              fail("context does not name the frozen candidate")
+
+          _, branch = call("GET", f"/repos/{REPO}/branches/main")
+          if (branch or {}).get("commit", {}).get("sha") != MAIN_SHA:
+              fail("main is not the reviewed issuer commit")
+          _, workflow = call("GET", f"/repos/{REPO}/actions/workflows/{ISSUER_WORKFLOW_ID}")
+          if (workflow or {}).get("path") != ISSUER_PATH or workflow.get("state") != "active":
+              fail("the production issuer workflow differs")
+          _, run = call("GET", f"/repos/{REPO}/actions/runs/{RUN_ID}/attempts/{RUN_ATTEMPT}")
+          run = run or {}
+          prs = [p for p in run.get("pull_requests") or [] if p.get("number") == PR]
+          if (run.get("id") != RUN_ID or run.get("run_attempt") != RUN_ATTEMPT or run.get("event") != "push"
+                  or run.get("status") != "completed" or run.get("conclusion") != "success"
+                  or run.get("head_sha") != HEAD or (run.get("head_commit") or {}).get("tree_id") != TREE
+                  or (run.get("repository") or {}).get("full_name") != REPO
+                  or (run.get("head_repository") or {}).get("full_name") != REPO
+                  or len(prs) != 1 or prs[0].get("head", {}).get("sha") != HEAD
+                  or prs[0].get("head", {}).get("repo", {}).get("full_name") != REPO
+                  or prs[0].get("base", {}).get("repo", {}).get("full_name") != REPO):
+              fail("the candidate push run is not the exact successful same-repository attempt")
+
+          status, _ = call("POST", f"/repos/{REPO}/actions/workflows/{ISSUER_WORKFLOW_ID}/dispatches",
+                           {"ref": "main", "inputs": {"context_json": raw, "candidate_run_id": str(RUN_ID),
+                                                       "candidate_run_attempt": str(RUN_ATTEMPT)}})
+          if status != 204:
+              fail(f"dispatch returned HTTP {status}")
+          print("requested one production issuer run on main for PR 553")
+          PY
