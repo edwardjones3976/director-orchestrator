@@ -179,6 +179,25 @@ class LabSlotJournal:
             db.execute("INSERT OR IGNORE INTO lab_rollback (generation, rolled_back_at) VALUES (?, ?)",
                        (generation, time.time()))
 
+    def claim_unless_rolled_back(self, admission_sha256: str, generation: str) -> bool:
+        """Claim the single slot only if this exact generation is not rolled back, in one durable
+        transaction: a rollback committed before the claim always prevents it."""
+        if type(generation) is not str or not _GENERATION.fullmatch(generation):
+            raise RunnerHeld("claim needs an exact 64-hex generation digest")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM lab_rollback WHERE generation = ?", (generation,)).fetchone() is not None:
+                db.execute("ROLLBACK")
+                return False
+            try:
+                db.execute("INSERT INTO lab_slot (singleton, admission_sha256, state) VALUES (1, ?, 'reserved')",
+                           (admission_sha256,))
+            except sqlite3.IntegrityError:
+                db.execute("ROLLBACK")
+                return False
+            db.execute("COMMIT")
+            return True
+
     def rolled_back(self, generation: str) -> bool:
         with closing(self._connect()) as db:
             return db.execute("SELECT 1 FROM lab_rollback WHERE generation = ?", (generation,)).fetchone() is not None

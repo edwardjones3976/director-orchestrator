@@ -13,7 +13,7 @@ from test_c01_lab_runtime import Docker, make
 from test_c01_v3_binding import COMMIT, TREE, admission, build_chain
 
 from director_orchestrator import c01_capped_lab
-from director_orchestrator.c01_capped_lab import run_capped_c01_step
+from director_orchestrator.c01_capped_lab import lab_generation, run_capped_c01_step
 from director_orchestrator.c01_capped_profile import CappedAttemptRefused
 from director_orchestrator.c01_lab_runtime import LabSlotJournal
 from director_orchestrator.c01_sandbox_runner import RunnerHeld
@@ -44,7 +44,7 @@ class Run:
             return self.review["policy"], self.review["authorities"]
         monkeypatch.setattr(c01_capped_lab, "accepted_review", review)
 
-    def step(self, *, live=True, caps=None, numeric=None, packet=PACKET, outcome=None, generation=GEN,
+    def step(self, *, live=True, caps=None, numeric=None, packet=PACKET, outcome=None,
              runner=True, tree=TREE, bind=None):
         capped = capped_setup()
         capped.pop("admission")
@@ -59,6 +59,7 @@ class Run:
         raw = admission(caps=signed, **({"sandbox_image": IMAGE, "case_input_sha256": CASE_INPUT_SHA256,
                                          "case_files_digest": candidate_digest(BASE),
                                          "allowed_paths": sorted(BASE)} | (bind or {})))
+        self.raw = raw
         self.review["policy"], self.review["authorities"], _ = build_chain(raw)
 
         def send(body, *, context):
@@ -67,7 +68,7 @@ class Run:
             return _bound_research_result("openai", WORK, run_reference="resp_synthetic", outcome=text)
         capped["transport"].send = send
         return run_capped_c01_step(
-            journal="pinned-journal", identity=IDENTITY, generation=generation, rollback=self.slots,
+            journal="pinned-journal", identity=IDENTITY,
             admission_bytes=raw, prior_slots=[], installed_commit=COMMIT, installed_tree=tree,
             slot_claimer=self.slots, **capped, work=WORK, work_packet=packet, initial_files=BASE,
             allowed_paths=tuple(BASE), test_argv=C01_TEST_ARGV, runner=make(self.tmp_path, self.docker) if runner else None,
@@ -107,7 +108,6 @@ def test_replay_is_refused_without_a_second_send(run):
     ({"caps": {"funding": "uncapped"}}, LabBindingRefused),
     ({"numeric": 19_000_000}, CappedAttemptRefused),
     ({"packet": b'{"synthetic": "a different request"}'}, LabBindingRefused),
-    ({"generation": "not-a-generation"}, LabBindingRefused),
     ({"runner": False}, RunnerHeld),
     ({"tree": "9" * 40}, LabBindingRefused),
     ({"bind": {"sandbox_image": "sha256:" + "b" * 64}}, LabBindingRefused),
@@ -131,20 +131,38 @@ def test_metering_under_owner_tracking_keeps_signed_ceilings_and_old_numeric_cei
     assert len(numeric.sent) == 1
 
 
+def _generation(run):
+    return lab_generation(IDENTITY, hashlib.sha256(run.raw).hexdigest())
+
+
 def test_rollback_stops_new_admissions_for_that_exact_generation_only(run):
-    run.slots.rollback(GEN)
-    run.slots.rollback(GEN)  # idempotent
+    with pytest.raises(LabBindingRefused, match="not enabled"):
+        run.step(live=False)  # claims nothing; records this exact admission
+    run.slots.rollback(_generation(run))
+    run.slots.rollback(_generation(run))  # idempotent
     with pytest.raises(LabBindingRefused, match="rolled back"):
         run.step()
     assert run.sent == [] and run.slots.state() is None
-    run.step(generation="8" * 64)  # another exact generation is unaffected
+    run.step(caps={"max_attempt_microusd": 900_000})  # a different exact admission is a different generation
     assert len(run.sent) == 1
+
+
+def test_a_rollback_committed_before_the_claim_prevents_it(run, monkeypatch):
+    real = c01_capped_lab.admit_capped_attempt
+
+    def admit_then_rollback(**kwargs):
+        real(**kwargs)
+        run.slots.rollback(_generation(run))  # commits after the early check, before the claim transaction
+    monkeypatch.setattr(c01_capped_lab, "admit_capped_attempt", admit_then_rollback)
+    with pytest.raises(LabBindingRefused, match="rolled back"):
+        run.step()
+    assert run.sent == [] and run.slots.state() is None and run.docker.calls == []
 
 
 def test_rollback_keeps_evidence_and_does_not_undo_an_attempt_in_flight(run):
     run.step()
-    run.slots.rollback(GEN)
-    assert run.slots.state()[1] == "spent" and run.slots.rolled_back(GEN)
+    run.slots.rollback(_generation(run))
+    assert run.slots.state()[1] == "spent" and run.slots.rolled_back(_generation(run))
     with sqlite3.connect(run.slots.path) as db, pytest.raises(sqlite3.DatabaseError):
         db.execute("DELETE FROM lab_rollback")
     with pytest.raises(RunnerHeld):

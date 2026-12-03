@@ -7,6 +7,7 @@ never taken from the caller: the journal's own verify_record re-checks the store
 against the current owner-pinned registry. Live dispatch stays off unless the trusted launcher passes
 live_enabled=True from protected configuration.
 """
+from dataclasses import asdict
 from datetime import datetime
 import hashlib
 import hmac
@@ -30,8 +31,17 @@ CASE_INPUT_SHA256 = "f655ad649ad866bf9c8b95ccacdf448c8a263fb1e76fb020b9a8a30ef7a
 
 
 class SlotClaimer(Protocol):
-    def claim(self, admission_sha256: str) -> bool:
-        """Atomically record the lab's single slot; False when it is already taken."""
+    def rolled_back(self, generation: str) -> bool: ...
+
+    def claim_unless_rolled_back(self, admission_sha256: str, generation: str) -> bool:
+        """In one durable transaction: refuse a rolled-back generation, else claim the lab's single slot."""
+
+
+def lab_generation(identity, admission_sha256: str) -> str:
+    """The exact generation a rollback names, derived from the verified activation identity and the
+    owner-adopted admission digest; it is never supplied by the caller."""
+    document = {"activation": asdict(identity), "admission_sha256": admission_sha256}
+    return hashlib.sha256(json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def adopted_caps(admission_bytes: bytes) -> CappedAdmission:
@@ -73,13 +83,10 @@ def accepted_review(journal, identity):
     return policy, authorities
 
 
-def run_capped_c01_step(*, journal, identity, generation: str, rollback, admission_bytes, prior_slots,
+def run_capped_c01_step(*, journal, identity, admission_bytes, prior_slots,
                         installed_commit, installed_tree, slot_claimer: SlotClaimer | None, enrollment, transport,
                         context, now: datetime, owner_secret, work: Mapping, work_packet: bytes, initial_files,
                         allowed_paths, test_argv, runner, image_id, live_enabled: bool = False):
-    if (type(generation) is not str or not _HEX64.fullmatch(generation) or rollback is None
-            or not callable(getattr(rollback, "rolled_back", None)) or rollback.rolled_back(generation) is not False):
-        raise LabBindingRefused("this generation is rolled back or its rollback ledger is missing")
     policy, authorities = accepted_review(journal, identity)
     if (identity.candidate_commit, identity.candidate_tree) != (installed_commit, installed_tree):
         raise LabBindingRefused("the installed candidate differs from the accepted one")
@@ -88,6 +95,10 @@ def run_capped_c01_step(*, journal, identity, generation: str, rollback, admissi
                         installed_commit=installed_commit, installed_tree=installed_tree)
     if not lab.scored_route_enabled:
         raise RunnerHeld(lab.hold_reason)
+    generation = lab_generation(identity, lab.admission_sha256)
+    if (slot_claimer is None or not callable(getattr(slot_claimer, "claim_unless_rolled_back", None))
+            or slot_claimer.rolled_back(generation) is not False):
+        raise LabBindingRefused("this generation is rolled back or its custody store is missing")
     bound = json.loads(admission_bytes)
     if (bound.get("sandbox_image") != image_id or bound.get("case_input_sha256") != CASE_INPUT_SHA256
             or bound.get("case_files_digest") != candidate_digest(dict(initial_files))
@@ -98,12 +109,10 @@ def run_capped_c01_step(*, journal, identity, generation: str, rollback, admissi
         raise LabBindingRefused("the single request differs from the enrolled work packet")
     admit_capped_attempt(enrollment=enrollment, admission=adopted_caps(admission_bytes), transport=transport,
                          context=context, now=now, owner_secret=owner_secret)
-    if slot_claimer is None or not callable(getattr(slot_claimer, "claim", None)):
-        raise LabBindingRefused("no durable first-slot claim store")
     if live_enabled is not True:
         raise LabBindingRefused("live dispatch is not enabled for this lab")
-    if slot_claimer.claim(lab.admission_sha256) is not True:
-        raise LabBindingRefused("the lab's first slot could not be claimed")
+    if slot_claimer.claim_unless_rolled_back(lab.admission_sha256, generation) is not True:
+        raise LabBindingRefused("the lab's first slot could not be claimed (rolled back or already taken)")
     try:
         result = transport.send(work_packet, context=context)
     finally:
